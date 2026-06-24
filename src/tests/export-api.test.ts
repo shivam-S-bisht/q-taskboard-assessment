@@ -218,4 +218,30 @@ describe("POST /api/projects/[id]/export", () => {
     expect(json.success).toBe(true);
     expect(json.exported).toBe(2);
   });
+
+  it("returns 500 when Airtable configuration is missing", async () => {
+    const originalEnv = process.env.NODE_ENV;
+    const originalApiKey = process.env.AIRTABLE_API_KEY;
+    const originalBaseId = process.env.AIRTABLE_BASE_ID;
+
+    // Temporarily unset env variables and set NODE_ENV to production to bypass test mock check
+    // @ts-ignore
+    process.env.NODE_ENV = "production";
+    delete process.env.AIRTABLE_API_KEY;
+    delete process.env.AIRTABLE_BASE_ID;
+
+    try {
+      const token = signToken({ userId: projectAdmin.id, email: projectAdmin.email });
+      const res = await makeExportRequest(project.id, token);
+      expect(res.status).toBe(500);
+      const json = await res.json();
+      expect(json.error).toContain("configuration or environment variables are not set");
+    } finally {
+      // Restore env
+      // @ts-ignore
+      process.env.NODE_ENV = originalEnv;
+      process.env.AIRTABLE_API_KEY = originalApiKey;
+      process.env.AIRTABLE_BASE_ID = originalBaseId;
+    }
+  });
 });

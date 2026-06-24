@@ -82,7 +82,19 @@ export default function ProjectPage({ params }: PageProps) {
       setTimeout(() => setExportResult(null), 10000);
     },
     onError: (err) => {
-      setExportError(err instanceof Error ? err.message : "export failed");
+      const msg = err instanceof Error ? err.message : "";
+      if (
+        msg.includes("unreachable") ||
+        msg.includes("not set") ||
+        msg.includes("credential") ||
+        msg.includes("config") ||
+        msg.includes("env") ||
+        msg.includes("failed to fetch")
+      ) {
+        setExportError("Server error: Airtable API is unreachable or environment variables are not set. Please try again after some time.");
+      } else {
+        setExportError(err instanceof Error ? err.message : "Server error. Please try again after some time.");
+      }
       setExportResult(null);
     },
   });
