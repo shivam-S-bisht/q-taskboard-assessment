@@ -38,6 +38,7 @@ export function TaskDetail({ task, projectId, members, onClose }: Props) {
     onSuccess: () => {
       setNewComment("");
       queryClient.invalidateQueries({ queryKey: ["task", task.id, "comments"] });
+      queryClient.invalidateQueries({ queryKey: ["project-activities", projectId] });
     },
     onError: (err) => setError(err instanceof Error ? err.message : "comment post failed"),
   });
@@ -54,6 +55,7 @@ export function TaskDetail({ task, projectId, members, onClose }: Props) {
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["project", projectId] });
+      queryClient.invalidateQueries({ queryKey: ["project-activities", projectId] });
       onClose();
     },
     onError: (err) => setError(err instanceof Error ? err.message : "save failed"),

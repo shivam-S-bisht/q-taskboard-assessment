@@ -32,12 +32,61 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     return forbidden("viewers cannot edit tasks");
   }
 
-  const task = await prisma.task.update({
-    where: { id },
-    data: parsed.data,
-    include: {
-      assignee: { select: { id: true, name: true, email: true } },
-    },
+  const statusChanged = parsed.data.status !== undefined && parsed.data.status !== existing.status;
+  const assigneeChanged = parsed.data.assigneeId !== undefined && parsed.data.assigneeId !== existing.assigneeId;
+
+  let newAssigneeName: string | null = null;
+  if (assigneeChanged && parsed.data.assigneeId) {
+    const assigneeUser = await prisma.user.findUnique({
+      where: { id: parsed.data.assigneeId },
+      select: { name: true },
+    });
+    newAssigneeName = assigneeUser?.name ?? null;
+  }
+
+  const task = await prisma.$transaction(async (tx) => {
+    const updatedTask = await tx.task.update({
+      where: { id },
+      data: parsed.data,
+      include: {
+        assignee: { select: { id: true, name: true, email: true } },
+      },
+    });
+
+    if (statusChanged) {
+      await tx.activity.create({
+        data: {
+          projectId: existing.projectId,
+          userId: user.id,
+          action: "status_changed",
+          details: {
+            taskId: id,
+            taskTitle: existing.title,
+            oldStatus: existing.status,
+            newStatus: updatedTask.status,
+          },
+        },
+      });
+    }
+
+    if (assigneeChanged) {
+      await tx.activity.create({
+        data: {
+          projectId: existing.projectId,
+          userId: user.id,
+          action: "assignee_changed",
+          details: {
+            taskId: id,
+            taskTitle: existing.title,
+            oldAssigneeId: existing.assigneeId,
+            newAssigneeId: updatedTask.assigneeId,
+            newAssigneeName,
+          },
+        },
+      });
+    }
+
+    return updatedTask;
   });
 
   return NextResponse.json({ task });

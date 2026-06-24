@@ -70,19 +70,35 @@ export async function POST(req: NextRequest, { params }: Params) {
     select: { position: true },
   });
 
-  const task = await prisma.task.create({
-    data: {
-      projectId,
-      title: parsed.data.title,
-      description: parsed.data.description,
-      status,
-      assigneeId: parsed.data.assigneeId ?? null,
-      createdById: user.id,
-      position: (last?.position ?? -1) + 1,
-    },
-    include: {
-      assignee: { select: { id: true, name: true, email: true } },
-    },
+  const task = await prisma.$transaction(async (tx) => {
+    const newTask = await tx.task.create({
+      data: {
+        projectId,
+        title: parsed.data.title,
+        description: parsed.data.description,
+        status,
+        assigneeId: parsed.data.assigneeId ?? null,
+        createdById: user.id,
+        position: (last?.position ?? -1) + 1,
+      },
+      include: {
+        assignee: { select: { id: true, name: true, email: true } },
+      },
+    });
+
+    await tx.activity.create({
+      data: {
+        projectId,
+        userId: user.id,
+        action: "task_created",
+        details: {
+          taskId: newTask.id,
+          taskTitle: newTask.title,
+        },
+      },
+    });
+
+    return newTask;
   });
 
   return NextResponse.json({ task }, { status: 201 });

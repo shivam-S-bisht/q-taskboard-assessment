@@ -13,6 +13,17 @@ import { STATUS_ORDER } from "@/types";
 
 type PageProps = { params: Promise<{ id: string }> };
 
+function getUserIdFromToken(): string | null {
+  const token = getToken();
+  if (!token) return null;
+  try {
+    const payload = JSON.parse(atob(token.split(".")[1]));
+    return payload.userId || null;
+  } catch (e) {
+    return null;
+  }
+}
+
 export default function ProjectPage({ params }: PageProps) {
   const router = useRouter();
   const { id } = use(params);
@@ -22,6 +33,12 @@ export default function ProjectPage({ params }: PageProps) {
   const [newTitle, setNewTitle] = useState("");
   const [newColumn, setNewColumn] = useState<TaskStatus>("todo");
   const [error, setError] = useState<string | null>(null);
+  const [exportResult, setExportResult] = useState<{
+    exported: number;
+    failed: number;
+    errors: Array<{ title: string; error: string }>;
+  } | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!getToken()) router.replace("/login");
@@ -32,6 +49,13 @@ export default function ProjectPage({ params }: PageProps) {
     queryFn: () => apiFetch<{ project: ApiProjectDetail }>(`/api/projects/${id}`),
   });
 
+  const { data: activityData } = useQuery({
+    queryKey: ["project-activities", id],
+    queryFn: () => apiFetch<{ activities: any[] }>(`/api/projects/${id}/activities`),
+  });
+
+  const activities = activityData?.activities ?? [];
+
   const createTask = useMutation({
     mutationFn: (input: { title: string; status: TaskStatus }) =>
       apiFetch<{ task: ApiTask }>(`/api/projects/${id}/tasks`, {
@@ -41,8 +65,26 @@ export default function ProjectPage({ params }: PageProps) {
     onSuccess: () => {
       setNewTitle("");
       queryClient.invalidateQueries({ queryKey: ["project", id] });
+      queryClient.invalidateQueries({ queryKey: ["project-activities", id] });
     },
     onError: (err) => setError(err instanceof Error ? err.message : "create failed"),
+  });
+
+  const exportMutation = useMutation({
+    mutationFn: () =>
+      apiFetch<{ exported: number; failed: number; errors: any[] }>(
+        `/api/projects/${id}/export`,
+        { method: "POST" }
+      ),
+    onSuccess: (res) => {
+      setExportResult(res);
+      setExportError(null);
+      setTimeout(() => setExportResult(null), 10000);
+    },
+    onError: (err) => {
+      setExportError(err instanceof Error ? err.message : "export failed");
+      setExportResult(null);
+    },
   });
 
   const project = data?.project;
@@ -57,6 +99,10 @@ export default function ProjectPage({ params }: PageProps) {
       tasksByStatus[t.status].push(t);
     }
   }
+
+  const currentUserId = getUserIdFromToken();
+  const userMembership = project?.memberships.find((m) => m.user.id === currentUserId);
+  const canExport = userMembership?.role === "admin" || userMembership?.role === "member";
 
   return (
     <div className="min-h-screen">
@@ -91,7 +137,42 @@ export default function ProjectPage({ params }: PageProps) {
                   owner: {project.owner.name} · {project.memberships.length} members
                 </p>
               </div>
+              {canExport && (
+                <button
+                  onClick={() => exportMutation.mutate()}
+                  disabled={exportMutation.isPending}
+                  className="bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium rounded-md px-4 py-2 disabled:opacity-50 transition-colors flex items-center gap-2"
+                >
+                  {exportMutation.isPending ? "exporting..." : "export to Airtable"}
+                </button>
+              )}
             </div>
+
+            {exportResult && (
+              <div className="bg-emerald-950/40 border border-emerald-800 text-emerald-300 px-4 py-3 rounded-lg mb-6 text-sm">
+                <p className="font-semibold">Export completed!</p>
+                <p>
+                  Successfully exported: {exportResult.exported} tasks.
+                  {exportResult.failed > 0 && ` Failed: ${exportResult.failed}.`}
+                </p>
+                {exportResult.errors.length > 0 && (
+                  <ul className="list-disc pl-5 mt-2 space-y-1 text-xs text-red-300">
+                    {exportResult.errors.map((e, idx) => (
+                      <li key={idx}>
+                        <strong>{e.title}</strong>: {e.error}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+
+            {exportError && (
+              <div className="bg-red-950/40 border border-red-800 text-red-300 px-4 py-3 rounded-lg mb-6 text-sm">
+                <p className="font-semibold">Export failed</p>
+                <p>{exportError}</p>
+              </div>
+            )}
 
             <section className="bg-surface border border-border rounded-lg p-4 mb-6">
               <h2 className="text-sm font-medium mb-3">add a task</h2>
@@ -162,6 +243,69 @@ export default function ProjectPage({ params }: PageProps) {
                     </span>
                   </li>
                 ))}
+              </ul>
+            </section>
+
+            <section className="mt-10">
+              <h2 className="text-sm font-medium mb-3">recent activity</h2>
+              <ul className="bg-surface border border-border rounded-lg divide-y divide-border">
+                {activities.length === 0 ? (
+                  <li className="px-4 py-3 text-sm text-muted italic">no recent activity</li>
+                ) : (
+                  activities.map((a: any) => (
+                    <li
+                      key={a.id}
+                      className="px-4 py-3 flex items-start justify-between gap-4 text-sm"
+                    >
+                      <span className="text-muted-foreground flex-1">
+                        {(() => {
+                          const userName = a.user.name;
+                          const taskTitle = a.details.taskTitle;
+                          switch (a.action) {
+                            case "task_created":
+                              return (
+                                <span>
+                                  <strong>{userName}</strong> created task <strong>"{taskTitle}"</strong>
+                                </span>
+                              );
+                            case "status_changed":
+                              return (
+                                <span>
+                                  <strong>{userName}</strong> changed status of <strong>"{taskTitle}"</strong> from <em>{a.details.oldStatus}</em> to <strong>{a.details.newStatus}</strong>
+                                </span>
+                              );
+                            case "assignee_changed":
+                              const newAssignee = a.details.newAssigneeName;
+                              if (newAssignee) {
+                                return (
+                                  <span>
+                                    <strong>{userName}</strong> assigned <strong>"{taskTitle}"</strong> to <strong>{newAssignee}</strong>
+                                  </span>
+                                );
+                              } else {
+                                return (
+                                  <span>
+                                    <strong>{userName}</strong> unassigned <strong>"{taskTitle}"</strong>
+                                  </span>
+                                );
+                              }
+                            case "comment_added":
+                              return (
+                                <span>
+                                  <strong>{userName}</strong> commented on <strong>"{taskTitle}"</strong>: <em>"{a.details.commentSnippet}"</em>
+                                </span>
+                              );
+                            default:
+                              return <span>Unknown action</span>;
+                          }
+                        })()}
+                      </span>
+                      <span className="text-xs text-muted shrink-0 mt-0.5">
+                        {new Date(a.createdAt).toLocaleString()}
+                      </span>
+                    </li>
+                  ))
+                )}
               </ul>
             </section>
           </>
