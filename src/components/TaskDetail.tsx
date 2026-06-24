@@ -1,8 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { apiFetch } from "@/lib/api-client";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { apiFetch, getStoredUser } from "@/lib/api-client";
 import type { ApiTask, ApiProjectMember, TaskStatus } from "@/types";
 import { STATUS_LABELS, STATUS_ORDER } from "@/types";
 
@@ -20,6 +20,31 @@ export function TaskDetail({ task, projectId, members, onClose }: Props) {
   const [status, setStatus] = useState<TaskStatus>(task.status);
   const [assigneeId, setAssigneeId] = useState<string>(task.assigneeId ?? "");
   const [error, setError] = useState<string | null>(null);
+  const [newComment, setNewComment] = useState("");
+
+  const { data: commentsData, isLoading: commentsLoading } = useQuery({
+    queryKey: ["task", task.id, "comments"],
+    queryFn: () => apiFetch<{ comments: any[] }>(`/api/tasks/${task.id}/comments`),
+  });
+
+  const comments = commentsData?.comments ?? [];
+
+  const postComment = useMutation({
+    mutationFn: (body: string) =>
+      apiFetch<{ comment: any }>(`/api/tasks/${task.id}/comments`, {
+        method: "POST",
+        body: JSON.stringify({ body }),
+      }),
+    onSuccess: () => {
+      setNewComment("");
+      queryClient.invalidateQueries({ queryKey: ["task", task.id, "comments"] });
+    },
+    onError: (err) => setError(err instanceof Error ? err.message : "comment post failed"),
+  });
+
+  const currentUser = getStoredUser();
+  const userMembership = members.find((m) => m.user.id === currentUser?.id);
+  const canPost = userMembership && (userMembership.role === "admin" || userMembership.role === "member");
 
   const updateTask = useMutation({
     mutationFn: (input: Partial<ApiTask>) =>
@@ -128,6 +153,62 @@ export function TaskDetail({ task, projectId, members, onClose }: Props) {
             {error}
           </p>
         )}
+
+        <hr className="my-5 border-border" />
+
+        <div className="mb-6">
+          <h3 className="text-sm font-medium mb-3">comments</h3>
+
+          {commentsLoading ? (
+            <p className="text-xs text-muted">loading comments…</p>
+          ) : (
+            <div className="space-y-3 max-h-48 overflow-y-auto mb-4 pr-1">
+              {comments.length === 0 ? (
+                <p className="text-xs text-muted italic">no comments yet</p>
+              ) : (
+                comments.map((c: any) => (
+                  <div key={c.id} className="bg-bg p-3 rounded-md border border-border">
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-xs font-semibold text-white">{c.author.name}</span>
+                      <span className="text-[10px] text-muted">
+                        {new Date(c.createdAt).toLocaleString()}
+                      </span>
+                    </div>
+                    <p className="text-sm text-foreground whitespace-pre-wrap">{c.body}</p>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+
+          {canPost ? (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!newComment.trim()) return;
+                postComment.mutate(newComment.trim());
+              }}
+              className="flex gap-2"
+            >
+              <input
+                type="text"
+                value={newComment}
+                onChange={(e) => setNewComment(e.target.value)}
+                placeholder="add a comment…"
+                className="flex-1 rounded-md bg-bg border border-border px-3 py-2 text-sm focus:border-accent focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={postComment.isPending}
+                className="bg-accent hover:bg-indigo-500 text-white text-sm font-medium rounded-md px-4 disabled:opacity-50"
+              >
+                comment
+              </button>
+            </form>
+          ) : (
+            <p className="text-xs text-muted italic">viewers cannot post comments</p>
+          )}
+        </div>
 
         <div className="flex items-center justify-between gap-3">
           <button
